@@ -11,7 +11,7 @@ import {
 
 import { SerializedVerseRef } from '@sillsdev/scripture';
 import type { WordListDataTypes, WordListEntry, WordListSelector } from 'paratext-bible-word-list';
-import { formatReplacementString, compareScrRefs, UnsubscriberAsync } from 'platform-bible-utils';
+import { formatReplacementString, UnsubscriberAsync } from 'platform-bible-utils';
 import wordListReactStyles from './word-list.web-view.scss?inline';
 import wordListReact from './word-list.web-view?inline';
 
@@ -27,66 +27,30 @@ enum Scope {
 }
 
 /**
- * Convert the given string literal to a regular expression that matches exactly that string. To be
- * used until `RegExp.escape()` can be used instead.
+ * Get the text around a word in a verse, with the word itself in upper case.
+ *
+ * @param verseText The verse text the word was found in
+ * @param word The word as it is written in the verse
+ * @param index Where the word starts in `verseText`
  */
-function stringToRegExpString(literal: string): string {
-  // source: https://stackoverflow.com/a/6318729
-  // This puts a backslash before every character that is special in a JavaScript regular
-  // expression.
-  return literal.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
-}
-
-function getDesiredOccurrence(verseText: string, word: string, occurrence: number): number {
-  const regex = new RegExp(`\\b${stringToRegExpString(word.toLowerCase())}\\b`, 'ig');
-
-  let match = regex.exec(verseText.toLowerCase());
-  let occurrenceIndex = 1;
-
-  // Regex matches are null when there is no match
-  // eslint-disable-next-line no-null/no-null
-  while (match !== null) {
-    if (occurrenceIndex === occurrence) {
-      return match.index;
-    }
-    occurrenceIndex += 1;
-    match = regex.exec(verseText.toLowerCase());
-  }
-
-  return -1;
-}
-
-function getScriptureSnippet(verseText: string, word: string, occurrence: number = 1): string {
-  if (!verseText) throw new Error(`No verse text available.`);
-
-  const index = getDesiredOccurrence(verseText, word, occurrence);
-
-  let snippet = '';
+function getScriptureSnippet(verseText: string, word: string, index: number): string {
   const surroundingCharacters = 40;
 
-  if (index !== -1) {
-    let startIndex = Math.max(0, index - surroundingCharacters);
-    let endIndex = Math.min(verseText.length, index + word.length + surroundingCharacters);
+  let startIndex = Math.max(0, index - surroundingCharacters);
+  let endIndex = Math.min(verseText.length, index + word.length + surroundingCharacters);
 
-    while (startIndex > 0 && !/\s/.test(verseText[startIndex - 1])) {
-      startIndex -= 1;
-    }
-
-    while (endIndex < verseText.length - 1 && !/\s/.test(verseText[endIndex])) {
-      endIndex += 1;
-    }
-
-    snippet = verseText.substring(startIndex, endIndex);
-
-    const wordStartIndex = index - startIndex;
-    const wordEndIndex = wordStartIndex + word.length;
-    const beforeWord = snippet.slice(0, wordStartIndex);
-    const afterWord = snippet.slice(wordEndIndex);
-    const upperCaseWord = snippet.slice(wordStartIndex, wordEndIndex).toUpperCase();
-
-    snippet = beforeWord + upperCaseWord + afterWord;
+  while (startIndex > 0 && !/\s/.test(verseText[startIndex - 1])) {
+    startIndex -= 1;
   }
-  return snippet;
+
+  while (endIndex < verseText.length - 1 && !/\s/.test(verseText[endIndex])) {
+    endIndex += 1;
+  }
+
+  const beforeWord = verseText.slice(startIndex, index);
+  const afterWord = verseText.slice(index + word.length, endIndex);
+
+  return beforeWord + word.toUpperCase() + afterWord;
 }
 
 let prevProcessBookArgs: { bookText: string; scrRef: SerializedVerseRef; scope: Scope } = {
@@ -252,20 +216,15 @@ async function processVerse(
     const word = match[0];
     if (word.startsWith('\\')) return;
     const lowerCaseWord = word.toLocaleLowerCase();
+    const snippet = getScriptureSnippet(verseText, word, match.index);
     const existingWordListEntry = verseWordList[lowerCaseWord];
     if (existingWordListEntry) {
       existingWordListEntry.scrRefs.push(currentScrRef);
-      const occurrenceInVerse = existingWordListEntry.scrRefs.reduce(
-        (matches, ref) => (compareScrRefs(ref, currentScrRef) === 0 ? matches + 1 : matches),
-        0,
-      );
-      existingWordListEntry.scriptureSnippets.push(
-        getScriptureSnippet(verseText, word, occurrenceInVerse),
-      );
+      existingWordListEntry.scriptureSnippets.push(snippet);
     } else {
       verseWordList[lowerCaseWord] = {
         scrRefs: [currentScrRef],
-        scriptureSnippets: [getScriptureSnippet(verseText, word)],
+        scriptureSnippets: [snippet],
       };
     }
   });
